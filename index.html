@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drive-time search for Rightmove</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#e8eef6);--band:#4fb3e8;--acc:#ff7a1a;--line:light-dark(#d5dde8,#24364d);--soft:light-dark(#f3f7fb,#12233a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:grid;grid-template-columns:minmax(300px,380px) 1fr;height:100vh}
+aside{overflow-y:auto;padding:0 0 24px;border-right:1px solid var(--line)}
+header{background:var(--band);color:#10223a;padding:18px 20px}
+h1{font:600 26px/1.1 Outfit,sans-serif;margin:0 0 6px}
+header p{margin:0;font-size:14px}
+form{padding:16px 20px;display:grid;gap:12px}
+label{display:grid;gap:4px;font-size:14px;font-weight:600}
+input,select{font:16px Inter,sans-serif;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);min-height:44px;width:100%}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button,.btn{font:600 16px Inter,sans-serif;min-height:44px;padding:10px 14px;border-radius:6px;border:0;background:var(--acc);color:#fff;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+button.sec{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid var(--band);outline-offset:2px}
+details{font-size:14px}summary{cursor:pointer;font-weight:600;min-height:32px}
+#status{padding:0 20px;font-size:14px;min-height:22px}
+#out{padding:0 20px;display:none;gap:10px}
+#out.on{display:grid}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0}
+.stats div{background:var(--soft);border-radius:6px;padding:8px}
+.stats b{display:block;font:600 22px Outfit,sans-serif}
+.stats span{font-size:13px}
+textarea{width:100%;height:70px;font:13px monospace;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink);padding:6px}
+.note{font-size:13px;opacity:.8;padding:0 20px}
+#map{height:100vh}
+.lbl{background:#10223a;color:#fff;border-radius:4px;padding:1px 4px;font:600 11px Inter,sans-serif;white-space:nowrap}
+.vtx{width:14px;height:14px;border-radius:50%;background:var(--acc);border:2px solid #fff;box-shadow:0 0 0 1px #10223a}
+.start{width:20px;height:20px;border-radius:50%;background:#10223a;border:3px solid #fff;box-shadow:0 0 0 2px var(--acc)}
+@media(max-width:800px){body{grid-template-columns:1fr;height:auto}#map{height:75vh}aside{border-right:0}h1{font-size:22px}}
+</style>
+</head>
+<body>
+<aside>
+<header>
+<h1>Drive-time search for Rightmove</h1>
+<p>Type a postcode and a journey time. The page checks how far you can drive along each compass bearing, joins the points into a shape and gives you a Rightmove search for that area.</p>
+</header>
+<form id="f">
+<label>Start postcode or place
+<input id="loc" placeholder="e.g. RG1 1AF or Reading station" autocomplete="off" required></label>
+<div class="row">
+<label>Drive time (minutes)
+<input id="mins" type="number" min="3" max="120" value="25" required></label>
+<label>Bearing every
+<select id="step"><option value="5">5°</option><option value="10" selected>10°</option><option value="15">15°</option><option value="20">20°</option></select></label>
+</div>
+<div class="row">
+<label>Search for
+<select id="chan"><option value="buy">Buy</option><option value="rent">Rent</option></select></label>
+<label>Traffic allowance
+<select id="traffic"><option value="1">None (empty roads)</option><option value="1.15">+15%</option><option value="1.3" selected>+30% (typical)</option><option value="1.5">+50% (rush hour)</option></select></label>
+</div>
+<details><summary>Rightmove filters (optional)</summary>
+<div style="display:grid;gap:10px;margin-top:8px">
+<div class="row"><label>Min price<input id="minPrice" type="number" step="1000"></label><label>Max price<input id="maxPrice" type="number" step="1000"></label></div>
+<div class="row"><label>Min beds<input id="minBeds" type="number" min="0" max="10"></label><label>Max beds<input id="maxBeds" type="number" min="0" max="10"></label></div>
+</div></details>
+<details><summary>Routing server</summary>
+<label style="margin-top:8px">OSRM car router
+<select id="srv"><option value="https://router.project-osrm.org/table/v1/driving/">project-osrm.org demo</option><option value="https://routing.openstreetmap.de/routed-car/table/v1/driving/">routing.openstreetmap.de (FOSSGIS)</option></select></label>
+</details>
+<button id="go" type="submit">Work out drive-time area</button>
+</form>
+<div id="status" role="status"></div>
+<div id="out">
+<div class="stats"><div><b id="sPts">0</b><span>points</span></div><div><b id="sFar">0</b><span>furthest km</span></div><div><b id="sNear">0</b><span>nearest km</span></div></div>
+<a id="rm" class="btn" target="_blank" rel="noopener">Open this area in Rightmove</a>
+<div class="row"><button id="copy" class="sec" type="button">Copy Rightmove link</button><button id="gj" class="sec" type="button">Save shape (GeoJSON)</button></div>
+<textarea id="url" readonly aria-label="Rightmove link"></textarea>
+<p style="font-size:13px;margin:0">Drag the orange points on the map to tweak the shape; the link updates as you go. Click the map to move the start point, then run again.</p>
+</div>
+<p class="note">Times come from OpenStreetMap road data via the free OSRM router and assume no traffic, so the allowance above stretches them. Postcodes via postcodes.io, places via Nominatim. Map © OpenStreetMap contributors.</p>
+</aside>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const map = L.map('map').setView([52.6, -1.6], 6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'}).addTo(map);
+
+let start = null, startMk = null, shape = null, verts = [], layer = L.layerGroup().addTo(map);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const status = t => $('status').textContent = t;
+
+// remember inputs
+const keys = ['loc','mins','step','chan','traffic','minPrice','maxPrice','minBeds','maxBeds','srv'];
+try { const s = JSON.parse(localStorage.getItem('dtrm') || '{}'); keys.forEach(k => { if (s[k] != null) $(k).value = s[k]; }); } catch (e) {}
+const save = () => { try { localStorage.setItem('dtrm', JSON.stringify(Object.fromEntries(keys.map(k => [k, $(k).value])))); } catch (e) {} };
+
+// --- geometry
+const R = 6371.0088;
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+function dest(lat, lng, bearing, km) {
+  const d = km / R, b = rad(bearing), p1 = rad(lat), l1 = rad(lng);
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
+  const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+  return [deg(p2), deg(l2)];
+}
+function distKm(a, b) {
+  const dp = rad(b[0] - a[0]), dl = rad(b[1] - a[1]);
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dl / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+// Google encoded polyline, 1e5 precision, lat then lng
+function encode(pts) {
+  let out = '', pl = 0, pg = 0;
+  const enc = v => { v = v < 0 ? ~(v << 1) : v << 1; let s = ''; while (v >= 0x20) { s += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; } return s + String.fromCharCode(v + 63); };
+  for (const [la, ln] of pts) { const a = Math.round(la * 1e5), b = Math.round(ln * 1e5); out += enc(a - pl) + enc(b - pg); pl = a; pg = b; }
+  return out;
+}
+
+// --- geocoding
+async function geocode(q) {
+  q = q.trim();
+  const ll = q.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (ll) return {lat: +ll[1], lng: +ll[2], name: q};
+  const pc = q.replace(/\s+/g, '').toUpperCase();
+  if (/^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/.test(pc)) {
+    const r = await fetch('https://api.postcodes.io/postcodes/' + encodeURIComponent(pc));
+    if (r.ok) { const j = await r.json(); return {lat: j.result.latitude, lng: j.result.longitude, name: j.result.postcode}; }
+  }
+  if (/^[A-Z]{1,2}\d[A-Z\d]?$/.test(pc)) {
+    const r = await fetch('https://api.postcodes.io/outcodes/' + encodeURIComponent(pc));
+    if (r.ok) { const j = await r.json(); return {lat: j.result.latitude, lng: j.result.longitude, name: j.result.outcode}; }
+  }
+  const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=gb&q=' + encodeURIComponent(q));
+  const j = await r.json();
+  if (!j.length) throw new Error('Could not find "' + q + '". Try a full postcode.');
+  return {lat: +j[0].lat, lng: +j[0].lon, name: j[0].display_name.split(',').slice(0, 2).join(',')};
+}
+
+// --- routing: one OSRM table call per batch of up to 99 destinations, 1 per second
+let lastCall = 0;
+async function durations(srcPt, pts) {
+  const out = [];
+  for (let i = 0; i < pts.length; i += 99) {
+    const batch = pts.slice(i, i + 99);
+    const wait = 1100 - (Date.now() - lastCall); if (wait > 0) await sleep(wait);
+    lastCall = Date.now();
+    const coords = [srcPt, ...batch].map(p => p[1].toFixed(5) + ',' + p[0].toFixed(5)).join(';');
+    const url = $('srv').value + coords + '?sources=0&annotations=duration';
+    let j;
+    for (let tries = 0; ; tries++) {
+      const r = await fetch(url);
+      if (r.ok) { j = await r.json(); break; }
+      if (tries >= 2) throw new Error('Router replied ' + r.status + '. Try the other routing server under "Routing server".');
+      await sleep(2000);
+    }
+    if (j.code !== 'Ok') throw new Error('Router: ' + (j.message || j.code));
+    batch.forEach((p, k) => out.push({dur: j.durations[0][k + 1], snap: j.destinations[k + 1].distance}));
+  }
+  return out;
+}
+
+async function run(e) {
+  e && e.preventDefault();
+  save();
+  $('go').disabled = true; $('out').classList.remove('on');
+  try {
+    const mins = Math.max(3, Math.min(120, +$('mins').value || 25));
+    const T = mins * 60, tf = +$('traffic').value, step = +$('step').value;
+    if (!start || $('loc').dataset.done !== $('loc').value) {
+      status('Finding ' + $('loc').value + '…');
+      const g = await geocode($('loc').value);
+      setStart([g.lat, g.lng], g.name); $('loc').dataset.done = $('loc').value;
+    }
+    const bearings = []; for (let b = 0; b < 360; b += step) bearings.push(b);
+    // straight-line reach can't beat ~110 km/h average
+    const rMax = Math.max(3, mins / 60 * 110 / tf);
+    const N = 12, radii = Array.from({length: N}, (_, i) => rMax * (i + 1) / N);
+    const ok = (res, r) => res.dur != null && res.snap <= Math.max(400, r * 1000 * 0.08) && res.dur * tf <= T;
+
+    // pass 1: coarse rings
+    const pts1 = []; bearings.forEach(b => radii.forEach(r => pts1.push({b, r, p: dest(start[0], start[1], b, r)})));
+    status(`Checking ${pts1.length} points along ${bearings.length} bearings…`);
+    const res1 = await durations(start, pts1.map(x => x.p));
+    const best = {};
+    pts1.forEach((x, i) => { const s = res1[i]; if (ok(s, x.r) && (!best[x.b] || x.r > best[x.b].r)) best[x.b] = {r: x.r, p: x.p, dur: s.dur * tf}; });
+
+    // pass 2: refine between furthest reachable ring and the next
+    const pts2 = [];
+    bearings.forEach(b => {
+      const lo = best[b] ? best[b].r : 0, hi = lo + rMax / N;
+      for (let k = 1; k <= 5; k++) { const r = lo + (hi - lo) * k / 6; pts2.push({b, r, p: dest(start[0], start[1], b, r)}); }
+    });
+    status(`Refining with ${pts2.length} more points…`);
+    const res2 = await durations(start, pts2.map(x => x.p));
+    pts2.forEach((x, i) => { const s = res2[i]; if (ok(s, x.r) && (!best[x.b] || x.r > best[x.b].r)) best[x.b] = {r: x.r, p: x.p, dur: s.dur * tf}; });
+
+    verts = bearings.map(b => best[b] || {r: 0.3, p: dest(start[0], start[1], b, 0.3), dur: null}).map((v, i) => ({...v, b: bearings[i]}));
+    draw(true);
+    status(`Done: ${mins} min drive from ${$('loc').value}${tf > 1 ? ' with +' + Math.round((tf - 1) * 100) + '% traffic' : ''}.`);
+  } catch (err) {
+    status('Problem: ' + err.message);
+  } finally { $('go').disabled = false; }
+}
+
+function setStart(p, name) {
+  start = p;
+  if (startMk) startMk.remove();
+  startMk = L.marker(p, {icon: L.divIcon({className: '', html: '<div class="start"></div>', iconSize: [20, 20], iconAnchor: [10, 10]})}).addTo(map).bindTooltip(name || 'Start');
+}
+
+function draw(fit) {
+  layer.clearLayers();
+  const ll = verts.map(v => v.p);
+  shape = L.polygon(ll, {color: '#ff7a1a', weight: 3, fillOpacity: .15}).addTo(layer);
+  verts.forEach((v, i) => {
+    L.polyline([start, v.p], {color: '#10223a', weight: 1, opacity: .25, dashArray: '4 4'}).addTo(layer);
+    const m = L.marker(v.p, {draggable: true, icon: L.divIcon({className: '', html: '<div class="vtx"></div>', iconSize: [14, 14], iconAnchor: [7, 7]})}).addTo(layer);
+    m.bindTooltip(`${v.b}°: ${v.r.toFixed(1)} km` + (v.dur ? `, ${Math.round(v.dur / 60)} min` : ', no road found'));
+    m.on('drag', ev => { const q = ev.target.getLatLng(); v.p = [q.lat, q.lng]; v.r = distKm(start, v.p); v.dur = null; shape.setLatLngs(verts.map(x => x.p)); update(); });
+    m.on('dragend', () => draw(false));
+  });
+  if (fit) { map.invalidateSize(); map.fitBounds(shape.getBounds().pad(.1)); if (innerWidth < 800) $('map').scrollIntoView({behavior: 'smooth'}); }
+  update();
+}
+
+function rmUrl() {
+  const ring = verts.map(v => v.p); ring.push(ring[0]);
+  const id = 'USERDEFINEDAREA^' + JSON.stringify({polylines: encode(ring)});
+  const page = $('chan').value === 'rent' ? 'property-to-rent' : 'property-for-sale';
+  const q = new URLSearchParams({locationIdentifier: id});
+  [['minPrice', 'minPrice'], ['maxPrice', 'maxPrice'], ['minBeds', 'minBedrooms'], ['maxBeds', 'maxBedrooms']].forEach(([k, n]) => { if ($(k).value) q.set(n, $(k).value); });
+  return `https://www.rightmove.co.uk/${page}/find.html?` + q.toString().replace(/\+/g, '%20');
+}
+
+function update() {
+  if (!verts.length) return;
+  const u = rmUrl();
+  $('rm').href = u; $('url').value = u;
+  const rs = verts.map(v => v.r);
+  $('sPts').textContent = verts.length;
+  $('sFar').textContent = Math.max(...rs).toFixed(1);
+  $('sNear').textContent = Math.min(...rs).toFixed(1);
+  $('out').classList.add('on');
+}
+
+$('f').addEventListener('submit', run);
+['chan', 'minPrice', 'maxPrice', 'minBeds', 'maxBeds'].forEach(k => $(k).addEventListener('input', () => { save(); update(); }));
+$('copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('url').value); status('Link copied.'); } catch (e) { $('url').select(); status('Select the link below and copy it.'); } });
+$('gj').addEventListener('click', () => {
+  const ring = verts.map(v => [v.p[1], v.p[0]]); ring.push(ring[0]);
+  const gj = {type: 'Feature', properties: {start: $('loc').value, minutes: +$('mins').value, traffic: +$('traffic').value, rightmove: $('url').value}, geometry: {type: 'Polygon', coordinates: [ring]}};
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(gj, null, 1)], {type: 'application/geo+json'}));
+  a.download = ($('loc').value || 'area').replace(/\W+/g, '-') + '-' + $('mins').value + 'min.geojson';
+  a.click();
+});
+map.on('click', ev => { setStart([ev.latlng.lat, ev.latlng.lng], 'Start (clicked)'); $('loc').value = ev.latlng.lat.toFixed(5) + ', ' + ev.latlng.lng.toFixed(5); $('loc').dataset.done = $('loc').value; status('Start moved. Press the button to recalculate.'); });
+}
+</script>
+</body>
+</html>
