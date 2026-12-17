@@ -22,6 +22,8 @@ input,select{font:16px Inter,sans-serif;padding:9px 10px;border:1px solid var(--
 button,.btn{font:600 16px Inter,sans-serif;min-height:44px;padding:10px 14px;border-radius:6px;border:0;background:var(--acc);color:#fff;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 button.sec{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
 button:disabled{opacity:.5;cursor:wait}
+button.on{background:var(--band);color:#10223a}
+#map.picking{cursor:crosshair}
 :focus-visible{outline:3px solid var(--band);outline-offset:2px}
 details{font-size:14px}summary{cursor:pointer;font-weight:600;min-height:32px}
 #status{padding:0 20px;font-size:14px;min-height:22px}
@@ -48,7 +50,8 @@ textarea{width:100%;height:70px;font:13px monospace;border:1px solid var(--line)
 </header>
 <form id="f">
 <label>Start postcode or place
-<input id="loc" placeholder="e.g. RG1 1AF or Reading station" autocomplete="off" required></label>
+<input id="loc" placeholder="e.g. RG1 1AF, or pick on the map" autocomplete="off"></label>
+<div class="row"><button id="pick" class="sec" type="button">Pick on map</button><button id="here" class="sec" type="button">Use my location</button></div>
 <div class="row">
 <label>Drive time (minutes)
 <input id="mins" type="number" min="3" max="120" value="25" required></label>
@@ -78,7 +81,7 @@ textarea{width:100%;height:70px;font:13px monospace;border:1px solid var(--line)
 <a id="rm" class="btn" target="_blank" rel="noopener">Open this area in Rightmove</a>
 <div class="row"><button id="copy" class="sec" type="button">Copy Rightmove link</button><button id="gj" class="sec" type="button">Save shape (GeoJSON)</button></div>
 <textarea id="url" readonly aria-label="Rightmove link"></textarea>
-<p style="font-size:13px;margin:0">Drag the orange points on the map to tweak the shape; the link updates as you go. Click the map to move the start point, then run again.</p>
+<p style="font-size:13px;margin:0">Drag the orange points on the map to tweak the shape; the link updates as you go. Drag the dark start pin to move the start; it recalculates when you let go.</p>
 </div>
 <p class="note">Times come from OpenStreetMap road data via the free OSRM router and assume no traffic, so the allowance above stretches them. Postcodes via postcodes.io, places via Nominatim. Map © OpenStreetMap contributors.</p>
 </aside>
@@ -171,6 +174,7 @@ async function run(e) {
   try {
     const mins = Math.max(3, Math.min(120, +$('mins').value || 25));
     const T = mins * 60, tf = +$('traffic').value, step = +$('step').value;
+    if (!$('loc').value.trim()) throw new Error('Type a postcode, or use Pick on map.');
     if (!start || $('loc').dataset.done !== $('loc').value) {
       status('Finding ' + $('loc').value + '…');
       const g = await geocode($('loc').value);
@@ -210,7 +214,8 @@ async function run(e) {
 function setStart(p, name) {
   start = p;
   if (startMk) startMk.remove();
-  startMk = L.marker(p, {icon: L.divIcon({className: '', html: '<div class="start"></div>', iconSize: [20, 20], iconAnchor: [10, 10]})}).addTo(map).bindTooltip(name || 'Start');
+  startMk = L.marker(p, {draggable: true, icon: L.divIcon({className: '', html: '<div class="start"></div>', iconSize: [20, 20], iconAnchor: [10, 10]})}).addTo(map).bindTooltip(name || 'Start');
+  startMk.on('dragend', ev => { const q = ev.target.getLatLng(); markStart([q.lat, q.lng], 'Start (moved)'); run(); });
 }
 
 function draw(fit) {
@@ -259,7 +264,30 @@ $('gj').addEventListener('click', () => {
   a.download = ($('loc').value || 'area').replace(/\W+/g, '-') + '-' + $('mins').value + 'min.geojson';
   a.click();
 });
-map.on('click', ev => { setStart([ev.latlng.lat, ev.latlng.lng], 'Start (clicked)'); $('loc').value = ev.latlng.lat.toFixed(5) + ', ' + ev.latlng.lng.toFixed(5); $('loc').dataset.done = $('loc').value; status('Start moved. Press the button to recalculate.'); });
+let picking = false;
+const setPick = on => { picking = on; $('pick').classList.toggle('on', on); $('pick').textContent = on ? 'Tap the map…' : 'Pick on map'; $('map').classList.toggle('picking', on); };
+function markStart(p, name) {
+  setStart(p, name);
+  $('loc').value = p[0].toFixed(5) + ', ' + p[1].toFixed(5); $('loc').dataset.done = $('loc').value;
+}
+$('pick').addEventListener('click', () => {
+  setPick(!picking);
+  if (picking) { status('Tap the map where you want to start. You can zoom in first.'); if (innerWidth < 800) $('map').scrollIntoView({behavior: 'smooth'}); }
+});
+map.on('click', ev => {
+  if (!picking && start) return;
+  setPick(false);
+  markStart([ev.latlng.lat, ev.latlng.lng], 'Start (picked)');
+  run();
+});
+$('here').addEventListener('click', () => {
+  if (!navigator.geolocation) return status('This browser can\'t share your location.');
+  status('Getting your location…');
+  navigator.geolocation.getCurrentPosition(
+    pos => { const p = [pos.coords.latitude, pos.coords.longitude]; markStart(p, 'Your location'); map.setView(p, 12); run(); },
+    err => status('Could not get your location: ' + err.message),
+    {enableHighAccuracy: true, timeout: 15000});
+});
 }
 </script>
 </body>
